@@ -83,6 +83,19 @@ npm run dist:win
 
 首次打包时 `electron-builder` 会下载 NSIS 等工具，已通过 `.npmrc` 配置 npmmirror 镜像。
 
+## 自动构建与发布（GitHub Actions）
+
+推送到 `main` 后会自动执行两个工作流：
+
+- **GitHub Pages**：`.github/workflows/deploy-pages.yml` 执行 `npm run build:web`，将 `dist/` 发布为网页版。首次使用需要在仓库 `Settings → Pages → Build and deployment → Source` 中选择 **GitHub Actions**（仓库已启用 Pages 后可自动部署）。
+- **Windows exe**：`.github/workflows/build-windows.yml` 执行 `npm run dist:win`，构建 NSIS 安装包和免安装版 exe，下载入口有两个：
+  - GitHub Actions 运行记录里的 `my-tools-windows-<run number>` Artifact
+  - GitHub Release `v<package.json 中的 version>` 的 Assets（推 `v*` 标签时会发布到对应标签下，例如 `v0.1.0`）
+
+网页版地址：<https://libraheresy.github.io/my-tools/>
+
+发新版本时修改 `package.json` 的 `version` 即可生成新的 Release；同一版本重复推送会覆盖该 Release 里的 exe。两个工作流也支持在 GitHub Actions 页面手动触发。
+
 ## 目录结构
 
 ```
