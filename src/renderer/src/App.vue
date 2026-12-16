@@ -46,6 +46,15 @@ import { RouterLink, RouterView } from 'vue-router'
           </svg>
           <span>图片拼接</span>
         </RouterLink>
+        <RouterLink to="/sprite-slice" class="nav-item">
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="3" y="3" width="6" height="6" rx="1.2" />
+            <rect x="11" y="3" width="6" height="6" rx="1.2" />
+            <rect x="3" y="11" width="6" height="6" rx="1.2" />
+            <rect x="11" y="11" width="6" height="6" rx="1.2" />
+          </svg>
+          <span>精灵图切分</span>
+        </RouterLink>
       </nav>
 
       <div class="sidebar-foot">

@@ -20,6 +20,11 @@ const router = createRouter({
       name: 'image-stitch',
       component: () => import('./views/ImageStitchView.vue')
     },
+    {
+      path: '/sprite-slice',
+      name: 'sprite-slice',
+      component: () => import('./views/SpriteSliceView.vue')
+    },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
 })

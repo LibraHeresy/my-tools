@@ -2,7 +2,7 @@
 
 本地运行的桌面小工具集，基于 Electron + Vite + Vue 3 + TypeScript 构建。
 
-当前已实现 **PDF 拆分**、**漫画气泡**（最小闭环：无限画布 + 对白气泡 + 选区导出 PNG）与 **图片拼接**。
+当前已实现 **PDF 拆分**、**漫画气泡**（最小闭环：无限画布 + 对白气泡 + 选区导出 PNG）、**图片拼接** 与 **精灵图切分**。
 
 ## 功能
 
@@ -32,6 +32,15 @@
 - **图片列表**：支持一次选择多张、拖拽导入，可上移 / 下移调整顺序或移除；输出为 PNG
 - **结果**：点击拼接结果可查看大图（`Esc`、关闭按钮或点击遮罩关闭）；结果命名为 `当前时间_拼接_序号.png`（如 `20261216-165306_拼接_1.png`）
 - 纯网页模式与桌面模式均可使用，保存时网页端触发下载（单张直接下载、多张打包为 zip），桌面端使用原生保存对话框 / 目录
+
+### 精灵图切分
+
+- **自动识别**：按背景自动识别精灵区域，不依赖固定网格；识别结果在预览图上用框和序号标注，点击框可排除 / 恢复区域
+- **背景处理**：支持透明背景、白色背景、两者都过滤三种模式，可切换；透明阈值与白色容差可调
+- **识别参数**：最小像素数（过滤噪点，默认 1）、最小间隔（距离小于该值的区域合并，默认 1 px）、最小宽度 / 最小高度（默认 1 px）
+- **输出**：自动裁掉多余空白，可设置裁剪留白（0–64 px）与序号位数（默认 2 位），文件名格式 `原图名_序号.png`
+- **预览与保存**：切分前预览识别区域，切分后逐个预览结果；网页端打包 ZIP 下载，桌面端保存到所选文件夹
+- 识别基于透明通道 / 白色像素与间隙，无法自动分开彼此重叠的不透明精灵区域
 
 ## 开发
 
@@ -88,7 +97,7 @@ src/
    ├─ index.html
    └─ src/
       ├─ main.ts / App.vue / router.ts
-      ├─ views/               # HomeView / PdfSplitView / ComicBubbleView / ImageStitchView
+      ├─ views/               # HomeView / PdfSplitView / ComicBubbleView / ImageStitchView / SpriteSliceView
       ├─ components/          # BubbleTemplateEditor（九宫格模板编辑器）
       ├─ styles/              # tokens.css / base.css
       ├─ tools/pdf-split/
@@ -100,8 +109,10 @@ src/
       │  ├─ layout.ts         # 气泡文字换行与尺寸计算（含九宫格模板尺寸求解）
       │  ├─ nodes.ts          # Konva 节点与 PNG 导出
       │  └─ templates.ts      # 自定义模板的 IndexedDB 存取
-      └─ tools/image-stitch/
-         └─ stitch.ts         # 图片拼接分组、比例缩放布局与图片格式检测
+      ├─ tools/image-stitch/
+      │  └─ stitch.ts         # 图片拼接分组、比例缩放布局与图片格式检测
+      └─ tools/sprite-slice/
+         └─ detect.ts         # 精灵图区域识别（背景过滤、膨胀合并、噪点过滤）
 ```
 
 ## 说明

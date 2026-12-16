@@ -113,6 +113,32 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('app:pick-image', async (event): Promise<PickImagesResult> => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: '选择精灵图',
+      properties: ['openFile'],
+      filters: [
+        { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || !result.filePaths[0]) return { canceled: true }
+    const filePath = result.filePaths[0]
+    const buffer = await readFile(filePath)
+    return {
+      canceled: false,
+      files: [
+        {
+          name: basename(filePath),
+          mime: imageMime(filePath),
+          data: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+        }
+      ]
+    }
+  })
+
   ipcMain.handle('app:pick-images', async (event): Promise<PickImagesResult> => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options: Electron.OpenDialogOptions = {

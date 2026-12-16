@@ -7,7 +7,7 @@ import { RouterLink } from 'vue-router'
     <header class="hero">
       <div class="eyebrow">MY TOOLS</div>
       <h1>小而顺手的桌面工具</h1>
-      <p>本地运行、开箱即用。PDF 拆分、漫画气泡、图片拼接，全都顺手。</p>
+      <p>本地运行、开箱即用。PDF 拆分、漫画气泡、图片拼接、精灵图切分，全都顺手。</p>
     </header>
 
     <section class="cards">
@@ -61,6 +61,25 @@ import { RouterLink } from 'vue-router'
             <span class="pill ready">可用</span>
           </div>
           <p>多张图片按顺序横向或纵向拼接，可按张数分组，尺寸不一自动按比例缩放。</p>
+        </div>
+        <span class="card-arrow">→</span>
+      </RouterLink>
+
+      <RouterLink to="/sprite-slice" class="card tool-card available">
+        <div class="card-icon sprite">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="4" y="4" width="7" height="7" rx="1.5" />
+            <rect x="13" y="4" width="7" height="7" rx="1.5" />
+            <rect x="4" y="13" width="7" height="7" rx="1.5" />
+            <rect x="13" y="13" width="7" height="7" rx="1.5" />
+          </svg>
+        </div>
+        <div class="card-body">
+          <div class="card-head">
+            <h2>精灵图切分</h2>
+            <span class="pill ready">可用</span>
+          </div>
+          <p>自动识别透明或白色背景上的小精灵，裁掉多余空白，按顺序导出为独立 PNG。</p>
         </div>
         <span class="card-arrow">→</span>
       </RouterLink>
@@ -161,6 +180,11 @@ import { RouterLink } from 'vue-router'
 .card-icon.stitch {
   color: #fff;
   background: linear-gradient(145deg, #34c759, #1f8f3a);
+}
+
+.card-icon.sprite {
+  color: #fff;
+  background: linear-gradient(145deg, #af52de, #7b2fbe);
 }
 
 .card-body {
