@@ -57,7 +57,7 @@ const MIN_CAMERA_SCREEN_SIZE = 48
 const MAX_EXPORT_SIDE = 8192
 const MIN_CAMERA_MARGIN = 0
 const MAX_CAMERA_MARGIN = 200
-const DEFAULT_CAMERA_MARGIN = 28
+const DEFAULT_CAMERA_MARGIN = 18
 const CAMERA_HANDLE_ROLES: CameraHandleRole[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
 interface TemplateEditorState {
