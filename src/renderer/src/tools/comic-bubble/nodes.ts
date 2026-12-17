@@ -319,10 +319,11 @@ export interface ExportRenderOptions {
 }
 
 /**
- * 用离屏 Stage 按相机框范围重新绘制画面并导出 PNG data URL。
+ * 用离屏 Stage 按相机框范围重新绘制画面并导出 PNG Blob。
+ * 直接走 canvas.toBlob，避免 data URL 的 Base64 编解码开销。
  * 不包含网格背景、切换/选中框、压暗遮罩。
  */
-export function renderExportToDataUrl(options: ExportRenderOptions): string {
+export async function renderExportToBlob(options: ExportRenderOptions): Promise<Blob> {
   const container = document.createElement('div')
   const stage = new Konva.Stage({
     container,
@@ -368,7 +369,7 @@ export function renderExportToDataUrl(options: ExportRenderOptions): string {
     }
     layer.position({ x: -options.camera.x, y: -options.camera.y })
     stage.draw()
-    return stage.toDataURL({ pixelRatio: options.pixelRatio, mimeType: 'image/png' })
+    return await stage.toBlob({ pixelRatio: options.pixelRatio, mimeType: 'image/png' })
   } finally {
     stage.destroy()
   }

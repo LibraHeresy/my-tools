@@ -18,6 +18,9 @@ import { openPreview, type PdfPreview } from '../tools/pdf-split/core/preview'
 type SplitMode = 'oddEven' | 'half' | 'selected' | 'ranges'
 type ThumbLayout = 'auto' | 'four' | 'two'
 
+/** 缩略图按 CSS 宽度 520px 渲染，保证一行 2 个和高分屏下仍然清晰 */
+const THUMB_RENDER_WIDTH = 520
+
 const modes: Array<{ id: SplitMode; title: string; desc: string }> = [
   { id: 'oddEven', title: '奇偶页拆分', desc: '奇数页与偶数页各成一个新 PDF' },
   { id: 'half', title: '按页数对半', desc: '按总页数拆成前半与后半' },
@@ -58,6 +61,24 @@ const thumbLayout = ref<ThumbLayout>('auto')
 const isWeb = !window.api?.saveFilesToDir
 
 let thumbRunId = 0
+let thumbFlushRaf = 0
+const pendingThumbs = new Map<number, string>()
+
+function cancelThumbFlush(): void {
+  if (thumbFlushRaf) {
+    cancelAnimationFrame(thumbFlushRaf)
+    thumbFlushRaf = 0
+  }
+  pendingThumbs.clear()
+}
+
+function flushPendingThumbs(runId: number): void {
+  if (runId !== thumbRunId || pendingThumbs.size === 0) return
+  const next = thumbs.value.slice()
+  for (const [index, url] of pendingThumbs) next[index] = url
+  pendingThumbs.clear()
+  thumbs.value = next
+}
 
 const baseName = computed(() => stripPdfExt(fileName.value))
 const oddCount = computed(() => Math.ceil(pageCount.value / 2))
@@ -122,6 +143,7 @@ watch(mode, () => {
 
 function disposeDocument(): void {
   thumbRunId += 1
+  cancelThumbFlush()
   preview.value?.destroy()
   preview.value = null
   pdfDoc.value = null
@@ -184,6 +206,7 @@ function onDrop(event: DragEvent): void {
 
 async function loadThumbs(doc: PdfPreview, count: number): Promise<void> {
   const runId = ++thumbRunId
+  cancelThumbFlush()
   thumbs.value = new Array<string>(count).fill('')
   thumbsLoading.value = true
   const queue = Array.from({ length: count }, (_, i) => i + 1)
@@ -194,11 +217,16 @@ async function loadThumbs(doc: PdfPreview, count: number): Promise<void> {
       const page = queue.shift()
       if (page === undefined) return
       try {
-        const url = await doc.renderPage(page, 170)
+        const url = await doc.renderPage(page, THUMB_RENDER_WIDTH)
         if (runId !== thumbRunId) return
-        const next = thumbs.value.slice()
-        next[page - 1] = url
-        thumbs.value = next
+        // 一帧内的多页结果合并成一次数组更新，避免整张缩略图列表反复重渲染
+        pendingThumbs.set(page - 1, url)
+        if (!thumbFlushRaf) {
+          thumbFlushRaf = requestAnimationFrame(() => {
+            thumbFlushRaf = 0
+            flushPendingThumbs(runId)
+          })
+        }
       } catch {
         // 单页缩略图失败不影响其他页面
       }
@@ -207,7 +235,14 @@ async function loadThumbs(doc: PdfPreview, count: number): Promise<void> {
   try {
     await Promise.all(Array.from({ length: workerCount }, () => worker()))
   } finally {
-    if (runId === thumbRunId) thumbsLoading.value = false
+    if (runId === thumbRunId) {
+      if (thumbFlushRaf) {
+        cancelAnimationFrame(thumbFlushRaf)
+        thumbFlushRaf = 0
+      }
+      flushPendingThumbs(runId)
+      thumbsLoading.value = false
+    }
   }
 }
 
@@ -328,7 +363,8 @@ function downloadPdf(name: string, data: Uint8Array): void {
 async function downloadZip(files: SplitOutput[]): Promise<void> {
   const zip = new JSZip()
   for (const item of files) zip.file(item.name, item.data)
-  const blob = await zip.generateAsync({ type: 'blob' })
+  // PDF 本身已压缩，直接存储可明显减少打包耗时
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
   downloadBlob(`${baseName.value || '拆分结果'}.zip`, blob)
 }
 
@@ -589,7 +625,14 @@ onBeforeUnmount(() => {
                   <path d="M2.5 7.5 5.5 10.5 11.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </span>
-              <img v-if="thumbs[p - 1]" :src="thumbs[p - 1]" :alt="`第 ${p} 页`" draggable="false" />
+              <img
+                v-if="thumbs[p - 1]"
+                :src="thumbs[p - 1]"
+                :alt="`第 ${p} 页`"
+                loading="lazy"
+                decoding="async"
+                draggable="false"
+              />
               <span v-else class="thumb-skeleton">
                 <span v-if="thumbsLoading" class="spinner" />
                 <span v-else>第 {{ p }} 页</span>
@@ -658,7 +701,14 @@ onBeforeUnmount(() => {
                   <path d="M2.5 7.5 5.5 10.5 11.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </span>
-              <img v-if="thumbs[p - 1]" :src="thumbs[p - 1]" :alt="`第 ${p} 页`" draggable="false" />
+              <img
+                v-if="thumbs[p - 1]"
+                :src="thumbs[p - 1]"
+                :alt="`第 ${p} 页`"
+                loading="lazy"
+                decoding="async"
+                draggable="false"
+              />
               <span v-else class="thumb-skeleton">
                 <span v-if="thumbsLoading" class="spinner" />
                 <span v-else>第 {{ p }} 页</span>
@@ -724,7 +774,14 @@ onBeforeUnmount(() => {
                       <path d="M2.5 7.5 5.5 10.5 11.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                   </span>
-                  <img v-if="thumbs[p - 1]" :src="thumbs[p - 1]" :alt="`第 ${p} 页`" draggable="false" />
+                  <img
+                    v-if="thumbs[p - 1]"
+                    :src="thumbs[p - 1]"
+                    :alt="`第 ${p} 页`"
+                    loading="lazy"
+                    decoding="async"
+                    draggable="false"
+                  />
                   <span v-else class="thumb-skeleton">
                     <span v-if="thumbsLoading" class="spinner" />
                     <span v-else>第 {{ p }} 页</span>

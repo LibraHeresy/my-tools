@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterLink, RouterView } from 'vue-router'
+import { prefetchRoute } from './router'
 </script>
 
 <template>
@@ -22,14 +23,26 @@ import { RouterLink, RouterView } from 'vue-router'
           </svg>
           <span>工具首页</span>
         </RouterLink>
-        <RouterLink to="/pdf-split" class="nav-item">
+        <RouterLink
+          to="/pdf-split"
+          class="nav-item"
+          @pointerenter="prefetchRoute('/pdf-split')"
+          @pointerdown="prefetchRoute('/pdf-split')"
+          @focus="prefetchRoute('/pdf-split')"
+        >
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M5 2.5h6.5L15 6v11.5H5z" stroke-linejoin="round" />
             <path d="M8.5 10.5h3M8.5 13.5h3M11.5 2.5V6H15" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <span>PDF 拆分</span>
         </RouterLink>
-        <RouterLink to="/comic-bubble" class="nav-item">
+        <RouterLink
+          to="/comic-bubble"
+          class="nav-item"
+          @pointerenter="prefetchRoute('/comic-bubble')"
+          @pointerdown="prefetchRoute('/comic-bubble')"
+          @focus="prefetchRoute('/comic-bubble')"
+        >
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
             <path
               d="M3 5.5C3 4.4 3.9 3.5 5 3.5h10c1.1 0 2 .9 2 2v6c0 1.1-.9 2-2 2H9l-3.5 2.8V13.5H5c-1.1 0-2-.9-2-2z"
@@ -39,14 +52,26 @@ import { RouterLink, RouterView } from 'vue-router'
           </svg>
           <span>漫画气泡</span>
         </RouterLink>
-        <RouterLink to="/image-stitch" class="nav-item">
+        <RouterLink
+          to="/image-stitch"
+          class="nav-item"
+          @pointerenter="prefetchRoute('/image-stitch')"
+          @pointerdown="prefetchRoute('/image-stitch')"
+          @focus="prefetchRoute('/image-stitch')"
+        >
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
             <rect x="3" y="4" width="6" height="12" rx="1.5" />
             <rect x="11" y="4" width="6" height="12" rx="1.5" />
           </svg>
           <span>图片拼接</span>
         </RouterLink>
-        <RouterLink to="/sprite-slice" class="nav-item">
+        <RouterLink
+          to="/sprite-slice"
+          class="nav-item"
+          @pointerenter="prefetchRoute('/sprite-slice')"
+          @pointerdown="prefetchRoute('/sprite-slice')"
+          @focus="prefetchRoute('/sprite-slice')"
+        >
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
             <rect x="3" y="3" width="6" height="6" rx="1.2" />
             <rect x="11" y="3" width="6" height="6" rx="1.2" />
@@ -64,11 +89,7 @@ import { RouterLink, RouterView } from 'vue-router'
     </aside>
 
     <main class="content">
-      <RouterView v-slot="{ Component }">
-        <Transition name="page" mode="out-in">
-          <component :is="Component" />
-        </Transition>
-      </RouterView>
+      <RouterView />
     </main>
   </div>
 </template>
@@ -90,7 +111,6 @@ import { RouterLink, RouterView } from 'vue-router'
   padding: 20px 14px 16px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
-  backdrop-filter: blur(24px);
 }
 
 .brand {
@@ -211,20 +231,4 @@ import { RouterLink, RouterView } from 'vue-router'
   overflow-x: hidden;
 }
 
-.page-enter-active,
-.page-leave-active {
-  transition:
-    opacity 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
-}
-
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-.page-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
 </style>

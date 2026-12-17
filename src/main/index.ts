@@ -77,15 +77,16 @@ function saveFilters(fileName: string): Electron.FileFilter[] {
   return [all]
 }
 
-function uniquePath(dir: string, fileName: string): string {
+function uniquePath(dir: string, fileName: string, reserved?: Set<string>): string {
   const ext = extname(fileName)
   const base = basename(fileName, ext)
   let candidate = join(dir, fileName)
   let i = 1
-  while (existsSync(candidate)) {
+  while (existsSync(candidate) || reserved?.has(candidate)) {
     candidate = join(dir, `${base} (${i})${ext}`)
     i += 1
   }
+  reserved?.add(candidate)
   return candidate
 }
 
@@ -172,7 +173,7 @@ function registerIpc(): void {
         filters: saveFilters(fileName)
       })
       if (canceled || !filePath) return { canceled: true }
-      await writeFile(filePath, Buffer.from(data))
+      await writeFile(filePath, data)
       return { canceled: false, path: filePath }
     }
   )
@@ -186,13 +187,11 @@ function registerIpc(): void {
       })
       if (canceled || !filePaths[0]) return { canceled: true }
       const dir = filePaths[0]
-      const paths: string[] = []
-      for (const file of files) {
-        const target = uniquePath(dir, sanitizeFileName(file.name))
-        await writeFile(target, Buffer.from(file.data))
-        paths.push(target)
-      }
-      return { canceled: false, dir, count: paths.length, paths }
+      const reserved = new Set<string>()
+      const targets = files.map((file) => uniquePath(dir, sanitizeFileName(file.name), reserved))
+      // 并行写盘，避免拆分/切分结果较多时逐个文件串行等待
+      await Promise.all(targets.map((target, index) => writeFile(target, files[index].data)))
+      return { canceled: false, dir, count: targets.length, paths: targets }
     }
   )
 }

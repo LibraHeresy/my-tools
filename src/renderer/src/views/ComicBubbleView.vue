@@ -22,7 +22,7 @@ import {
 import {
   createBubbleNode,
   createImageNode,
-  renderExportToDataUrl
+  renderExportToBlob
 } from '@renderer/tools/comic-bubble/nodes'
 import {
   deleteBubbleTemplate,
@@ -111,6 +111,8 @@ let dimRects: Konva.Rect[] = []
 let resizeObserver: ResizeObserver | null = null
 let toastTimer: number | null = null
 let panState: PanState | null = null
+let viewSyncRaf = 0
+let selectionSyncRaf = 0
 let cameraResize: { role: CameraHandleRole; start: CameraRect } | null = null
 let imageImportCounter = 0
 let history: ComicSnapshot[] = []
@@ -308,6 +310,36 @@ function applyView(): void {
   worldLayer.position({ x: view.x, y: view.y })
   refreshCursor()
   stage.batchDraw()
+}
+
+// 平移、滚轮缩放等高频事件合并到每帧一次，减少重复的 Konva 重算与重绘
+function scheduleViewSync(): void {
+  if (viewSyncRaf) return
+  viewSyncRaf = requestAnimationFrame(() => {
+    viewSyncRaf = 0
+    applyView()
+    syncOverlay()
+  })
+}
+
+function scheduleSelectionSync(): void {
+  if (selectionSyncRaf) return
+  selectionSyncRaf = requestAnimationFrame(() => {
+    selectionSyncRaf = 0
+    syncSelectionOverlay()
+    stage?.batchDraw()
+  })
+}
+
+function cancelScheduledSync(): void {
+  if (viewSyncRaf) {
+    cancelAnimationFrame(viewSyncRaf)
+    viewSyncRaf = 0
+  }
+  if (selectionSyncRaf) {
+    cancelAnimationFrame(selectionSyncRaf)
+    selectionSyncRaf = 0
+  }
 }
 
 function updateDimRects(screen: CameraRect): void {
@@ -590,14 +622,17 @@ function attachBubbleEvents(node: Konva.Group, bubbleId: string): void {
     if (!bubble) return
     bubble.x = node.x()
     bubble.y = node.y()
-    syncSelectionOverlay()
-    stage?.batchDraw()
+    scheduleSelectionSync()
   })
   node.on('dragend', () => {
     const bubble = bubbles.value.find((item) => item.id === bubbleId)
     if (!bubble) return
     bubble.x = node.x()
     bubble.y = node.y()
+    if (selectionSyncRaf) {
+      cancelAnimationFrame(selectionSyncRaf)
+      selectionSyncRaf = 0
+    }
     syncOverlay()
     commitHistory()
   })
@@ -615,14 +650,17 @@ function attachImageEvents(node: Konva.Group, imageId: string): void {
     if (!image) return
     image.x = node.x()
     image.y = node.y()
-    syncSelectionOverlay()
-    stage?.batchDraw()
+    scheduleSelectionSync()
   })
   node.on('dragend', () => {
     const image = images.value.find((item) => item.id === imageId)
     if (!image) return
     image.x = node.x()
     image.y = node.y()
+    if (selectionSyncRaf) {
+      cancelAnimationFrame(selectionSyncRaf)
+      selectionSyncRaf = 0
+    }
     syncOverlay()
     commitHistory()
   })
@@ -1343,8 +1381,7 @@ function onWrapperWheel(event: WheelEvent): void {
   view.scale = nextScale
   view.x = px - worldX * nextScale
   view.y = py - worldY * nextScale
-  applyView()
-  syncOverlay()
+  scheduleViewSync()
 }
 
 function onPanMove(event: PointerEvent): void {
@@ -1355,8 +1392,7 @@ function onPanMove(event: PointerEvent): void {
   panState.lastY = event.clientY
   view.x += dx
   view.y += dy
-  applyView()
-  syncOverlay()
+  scheduleViewSync()
 }
 
 function stopPan(): void {
@@ -1658,6 +1694,7 @@ function setupStage(): void {
 
 function disposeStage(): void {
   stopPan()
+  cancelScheduledSync()
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -1705,12 +1742,6 @@ function downloadBlob(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-async function dataUrlToBytes(dataUrl: string): Promise<Uint8Array> {
-  const response = await fetch(dataUrl)
-  const buffer = await response.arrayBuffer()
-  return new Uint8Array(buffer)
-}
-
 async function exportPng(): Promise<void> {
   if (exporting.value) return
   if (editingBubbleId.value) commitEdit()
@@ -1722,7 +1753,7 @@ async function exportPng(): Promise<void> {
   try {
     await nextTick()
     const ratio = computeExportRatio(camera.value.width, camera.value.height)
-    const dataUrl = renderExportToDataUrl({
+    const blob = await renderExportToBlob({
       images: images.value,
       bubbles: bubbles.value,
       imageElements,
@@ -1731,15 +1762,15 @@ async function exportPng(): Promise<void> {
       templates: templatesById.value,
       templateElements: templateImages
     })
-    const bytes = await dataUrlToBytes(dataUrl)
     const name = `漫画气泡-${timestamp()}.png`
     const api = window.api
     if (api?.saveFile) {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
       const result = await api.saveFile(name, bytes)
       if (result.canceled) return
       showToast(result.path ? `已导出：${result.path}` : '已导出图片')
     } else {
-      downloadBlob(new Blob([toArrayBuffer(bytes)], { type: 'image/png' }), name)
+      downloadBlob(blob, name)
       showToast(`已开始下载 ${name}`)
     }
   } catch (error) {
@@ -1898,6 +1929,8 @@ onBeforeUnmount(() => {
                 v-if="templateThumbUrls[template.id]"
                 :src="templateThumbUrls[template.id]"
                 alt=""
+                loading="lazy"
+                decoding="async"
               />
             </span>
             <span class="bubble-name">{{ template.name }}</span>
@@ -2066,6 +2099,8 @@ onBeforeUnmount(() => {
                 v-if="templateThumbUrls[template.id]"
                 :src="templateThumbUrls[template.id]"
                 :alt="template.name"
+                loading="lazy"
+                decoding="async"
               />
             </div>
             <div class="tm-info">

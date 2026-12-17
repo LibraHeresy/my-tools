@@ -9,6 +9,10 @@ import {
   type SpriteDetectOptions,
   type SpriteRegion
 } from '../tools/sprite-slice/detect'
+import type {
+  DetectWorkerRequest,
+  DetectWorkerResponse
+} from '../tools/sprite-slice/detect.worker'
 
 interface SpriteSettings {
   bgMode: SpriteBackgroundMode
@@ -69,12 +73,12 @@ const dragging = ref(false)
 const importing = ref(false)
 const detecting = ref(false)
 const splitting = ref(false)
-const saving = ref(false)
+const savingAction = ref<'zip' | 'folder' | null>(null)
+const saving = computed(() => savingAction.value !== null)
 const errorMessage = ref('')
 const message = ref('')
 const settingsOpen = ref(false)
 const resultsOpen = ref(false)
-const hasElectronSave = Boolean(window.api?.saveFilesToDir)
 
 const MIN_VIEW_SCALE = 0.05
 const MAX_VIEW_SCALE = 8
@@ -84,12 +88,16 @@ const zoomPercent = computed(() => Math.round(view.scale * 100))
 
 let detectTimer: number | undefined
 let detectToken = 0
+let detectWorker: Worker | null = null
 let idSeed = 0
 let panPointerId: number | null = null
 let panStartX = 0
 let panStartY = 0
 let panOriginX = 0
 let panOriginY = 0
+let panLastX = 0
+let panLastY = 0
+let panRaf = 0
 let lastPanEndAt = 0
 
 const nextId = (prefix: string): string => {
@@ -245,12 +253,26 @@ function onViewportPointerDown(event: PointerEvent): void {
 
 function onWindowPointerMove(event: PointerEvent): void {
   if (event.pointerId !== panPointerId) return
-  view.x = panOriginX + (event.clientX - panStartX)
-  view.y = panOriginY + (event.clientY - panStartY)
+  panLastX = event.clientX
+  panLastY = event.clientY
+  // 多个 pointermove 合并到一帧里，只做一次响应式更新与重绘
+  if (!panRaf) {
+    panRaf = requestAnimationFrame(() => {
+      panRaf = 0
+      view.x = panOriginX + (panLastX - panStartX)
+      view.y = panOriginY + (panLastY - panStartY)
+    })
+  }
 }
 
 function onWindowPointerUp(event: PointerEvent): void {
   if (event.pointerId !== panPointerId) return
+  if (panRaf) {
+    cancelAnimationFrame(panRaf)
+    panRaf = 0
+  }
+  view.x = panOriginX + (event.clientX - panStartX)
+  view.y = panOriginY + (event.clientY - panStartY)
   const moved = Math.hypot(event.clientX - panStartX, event.clientY - panStartY) > 3
   if (moved) lastPanEndAt = performance.now()
   panPointerId = null
@@ -261,6 +283,10 @@ function onWindowPointerUp(event: PointerEvent): void {
 }
 
 function stopPanning(): void {
+  if (panRaf) {
+    cancelAnimationFrame(panRaf)
+    panRaf = 0
+  }
   if (panPointerId !== null) {
     window.removeEventListener('pointermove', onWindowPointerMove)
     window.removeEventListener('pointerup', onWindowPointerUp)
@@ -317,12 +343,20 @@ function onWindowKeyDown(event: KeyboardEvent): void {
   closeModals()
 }
 
+function stopDetectionWorker(): void {
+  if (detectWorker) {
+    detectWorker.terminate()
+    detectWorker = null
+  }
+}
+
 function stopPendingDetection(): void {
   if (detectTimer !== undefined) {
     window.clearTimeout(detectTimer)
     detectTimer = undefined
   }
   detectToken += 1
+  stopDetectionWorker()
   detecting.value = false
 }
 
@@ -366,12 +400,34 @@ function scheduleDetection(delay: number): void {
   }, delay)
 }
 
+function applyDetectedRegions(
+  token: number,
+  srcId: string,
+  next: SpriteRegion[]
+): void {
+  if (token !== detectToken || source.value?.id !== srcId) return
+  regions.value = next
+  excludedIds.value = []
+  clearMessages()
+  detecting.value = false
+}
+
+function failDetection(token: number, message: string): void {
+  if (token !== detectToken) return
+  regions.value = []
+  excludedIds.value = []
+  errorMessage.value = message
+  detecting.value = false
+}
+
 async function runDetection(token: number): Promise<void> {
   const src = source.value
   if (!src) return
   await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
   if (token !== detectToken || source.value?.id !== src.id) return
 
+  let imageData: ImageData
+  let options: SpriteDetectOptions
   try {
     const canvas = document.createElement('canvas')
     canvas.width = src.width
@@ -379,20 +435,63 @@ async function runDetection(token: number): Promise<void> {
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('无法创建画布')
     context.drawImage(src.element, 0, 0)
-    const imageData = context.getImageData(0, 0, src.width, src.height)
-    const next = detectSpriteRegions(imageData, currentDetectOptions())
-    if (token !== detectToken || source.value?.id !== src.id) return
-    regions.value = next
-    excludedIds.value = []
-    clearMessages()
+    imageData = context.getImageData(0, 0, src.width, src.height)
+    options = currentDetectOptions()
   } catch (error) {
-    if (token !== detectToken) return
-    regions.value = []
-    excludedIds.value = []
-    errorMessage.value = `识别失败：${errorText(error)}`
-  } finally {
-    if (token === detectToken) detecting.value = false
+    failDetection(token, `识别失败：${errorText(error)}`)
+    return
   }
+
+  const runSync = (): void => {
+    try {
+      applyDetectedRegions(
+        token,
+        src.id,
+        detectSpriteRegions({ data: imageData.data, width: src.width, height: src.height }, options)
+      )
+    } catch (error) {
+      failDetection(token, `识别失败：${errorText(error)}`)
+    }
+  }
+
+  if (typeof Worker === 'undefined') {
+    runSync()
+    return
+  }
+
+  let worker: Worker
+  try {
+    worker = new Worker(new URL('../tools/sprite-slice/detect.worker.ts', import.meta.url), {
+      type: 'module'
+    })
+  } catch {
+    runSync()
+    return
+  }
+
+  detectWorker = worker
+  worker.onmessage = (event: MessageEvent<DetectWorkerResponse>) => {
+    if (detectWorker === worker) detectWorker = null
+    worker.terminate()
+    if (event.data.error) {
+      failDetection(token, `识别失败：${event.data.error}`)
+      return
+    }
+    applyDetectedRegions(token, src.id, event.data.regions)
+  }
+  worker.onerror = (event) => {
+    if (detectWorker === worker) detectWorker = null
+    worker.terminate()
+    failDetection(token, `识别失败：${event.message || '识别线程异常'}`)
+  }
+  const request: DetectWorkerRequest = {
+    data: imageData.data,
+    width: src.width,
+    height: src.height,
+    options
+  }
+  // 转移像素缓冲区所有权，避免复制整张图片的数据
+  worker.postMessage(request, [imageData.data.buffer])
 }
 
 async function setImageFile(file: { name: string; bytes: Uint8Array }): Promise<void> {
@@ -530,8 +629,14 @@ async function splitSprites(): Promise<void> {
     const digits = Math.max(1, Math.min(6, Math.round(Number(settings.digits) || 2)))
     const prefix = baseFileName(src.name)
 
+    // 先把所有小图绘制到各自画布，再并行编码 PNG
+    const pending: {
+      name: string
+      width: number
+      height: number
+      blob: Promise<Blob | null>
+    }[] = []
     for (let index = 0; index < included.length; index += 1) {
-      if (source.value?.id !== src.id) throw new Error('图片已变更，请重新切分')
       const region = included[index]
       const canvas = document.createElement('canvas')
       canvas.width = region.width + padding * 2
@@ -550,16 +655,28 @@ async function splitSprites(): Promise<void> {
         region.width,
         region.height
       )
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-      if (!blob) throw new Error('生成 PNG 失败，图片尺寸可能过大')
       const number = String(index + 1).padStart(digits, '0')
+      pending.push({
+        name: `${prefix}_${number}.png`,
+        width: canvas.width,
+        height: canvas.height,
+        blob: new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      })
+    }
+
+    const blobs = await Promise.all(pending.map((item) => item.blob))
+    if (source.value?.id !== src.id) throw new Error('图片已变更，请重新切分')
+    for (let index = 0; index < pending.length; index += 1) {
+      const blob = blobs[index]
+      if (!blob) throw new Error('生成 PNG 失败，图片尺寸可能过大')
+      const item = pending[index]
       created.push({
         id: nextId('sprite-result'),
-        name: `${prefix}_${number}.png`,
+        name: item.name,
         blob,
         url: URL.createObjectURL(blob),
-        width: canvas.width,
-        height: canvas.height
+        width: item.width,
+        height: item.height
       })
     }
 
@@ -585,19 +702,41 @@ function downloadBlob(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-async function saveResults(): Promise<void> {
+async function downloadResultsZip(): Promise<void> {
   if (saving.value || splitting.value || results.value.length === 0) return
-  clearMessages()
-  saving.value = true
+  errorMessage.value = ''
+  savingAction.value = 'zip'
+  try {
+    const items = results.value.slice()
+    const zip = new JSZip()
+    for (const result of items) zip.file(result.name, result.blob)
+    // PNG 本身已压缩，直接存储打包更快
+    const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
+    const zipName = `${baseFileName(source.value?.name ?? '精灵图')}_切分结果.zip`
+    downloadBlob(zipBlob, zipName)
+    message.value = `已开始下载 ${zipName}（${items.length} 个文件）`
+  } catch (error) {
+    message.value = ''
+    errorMessage.value = `打包失败：${errorText(error)}`
+  } finally {
+    savingAction.value = null
+  }
+}
 
+async function saveResultsToFolder(): Promise<void> {
+  if (saving.value || splitting.value || results.value.length === 0) return
+  errorMessage.value = ''
+  savingAction.value = 'folder'
   try {
     const items = results.value.slice()
     const api = window.api
     if (api?.saveFilesToDir) {
-      const files: FilePayload[] = []
-      for (const result of items) {
-        files.push({ name: result.name, data: new Uint8Array(await result.blob.arrayBuffer()) })
-      }
+      const files: FilePayload[] = await Promise.all(
+        items.map(async (result) => ({
+          name: result.name,
+          data: new Uint8Array(await result.blob.arrayBuffer())
+        }))
+      )
       const saved = await api.saveFilesToDir(files)
       if (saved.canceled) return
       message.value = saved.dir
@@ -606,16 +745,35 @@ async function saveResults(): Promise<void> {
       return
     }
 
-    const zip = new JSZip()
-    for (const result of items) zip.file(result.name, result.blob)
-    const zipBlob = await zip.generateAsync({ type: 'blob' })
-    const zipName = `${baseFileName(source.value?.name ?? '精灵图')}_切分结果.zip`
-    downloadBlob(zipBlob, zipName)
-    message.value = `已开始下载 ${zipName}（${items.length} 个文件）`
+    const picker = (
+      window as Window & {
+        showDirectoryPicker?: (options?: {
+          mode?: 'read' | 'readwrite'
+        }) => Promise<FileSystemDirectoryHandle>
+      }
+    ).showDirectoryPicker
+    if (typeof picker !== 'function') {
+      throw new Error('当前浏览器不支持直接保存到文件夹，请改用「下载 ZIP」')
+    }
+    const dir = await picker.call(window, { mode: 'readwrite' })
+    await Promise.all(
+      items.map(async (result) => {
+        const handle = await dir.getFileHandle(result.name, { create: true })
+        const writable = await handle.createWritable()
+        try {
+          await writable.write(result.blob)
+        } finally {
+          await writable.close()
+        }
+      })
+    )
+    message.value = `已保存 ${items.length} 个文件到所选文件夹`
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    message.value = ''
     errorMessage.value = `保存失败：${errorText(error)}`
   } finally {
-    saving.value = false
+    savingAction.value = null
   }
 }
 
@@ -752,7 +910,7 @@ onBeforeUnmount(() => {
                 transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
               }"
             >
-              <img :src="source.url" :alt="source.name" draggable="false" />
+              <img :src="source.url" :alt="source.name" decoding="async" draggable="false" />
               <svg
                 class="region-overlay"
                 :viewBox="`0 0 ${source.width} ${source.height}`"
@@ -1100,10 +1258,7 @@ onBeforeUnmount(() => {
             <div>
               <h2 id="sprite-results-title">切分结果</h2>
               <p class="modal-sub">
-                共 {{ results.length }} 张 ·
-                {{
-                  hasElectronSave ? '保存时选择目标文件夹。' : '下载时打包为 ZIP。'
-                }}
+                共 {{ results.length }} 张 · 可下载 ZIP，也可保存到指定文件夹。
               </p>
             </div>
             <button
@@ -1128,13 +1283,10 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="modal-body">
-            <p v-if="message" class="notice success">{{ message }}</p>
-            <p v-if="errorMessage" class="notice error" role="alert">{{ errorMessage }}</p>
-
             <div class="result-grid">
               <article v-for="result in results" :key="result.id" class="result-card">
                 <div class="result-thumb">
-                  <img :src="result.url" :alt="result.name" draggable="false" />
+                  <img :src="result.url" :alt="result.name" loading="lazy" decoding="async" draggable="false" />
                 </div>
                 <div class="result-meta">
                   <strong :title="result.name">{{ result.name }}</strong>
@@ -1144,16 +1296,13 @@ onBeforeUnmount(() => {
                 </div>
               </article>
             </div>
+
+            <p v-if="message" class="notice success">{{ message }}</p>
+            <p v-if="errorMessage" class="notice error" role="alert">{{ errorMessage }}</p>
           </div>
 
           <div class="modal-foot">
-            <span class="modal-hint">
-              {{
-                hasElectronSave
-                  ? '逐个预览，保存时选择目标文件夹。'
-                  : '逐个预览，下载时打包为 ZIP。'
-              }}
-            </span>
+            <span class="modal-hint">逐个预览，支持下载 ZIP 或保存到指定文件夹。</span>
             <div class="modal-actions">
               <button
                 type="button"
@@ -1164,20 +1313,21 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
+                class="btn secondary small"
+                :disabled="saving || splitting"
+                @click="downloadResultsZip"
+              >
+                <span v-if="savingAction === 'zip'" class="spinner" />
+                {{ savingAction === 'zip' ? '打包中…' : '下载 ZIP' }}
+              </button>
+              <button
+                type="button"
                 class="btn primary small"
                 :disabled="saving || splitting"
-                @click="saveResults"
+                @click="saveResultsToFolder"
               >
-                <span v-if="saving" class="spinner" />
-                {{
-                  saving
-                    ? hasElectronSave
-                      ? '保存中…'
-                      : '打包中…'
-                    : hasElectronSave
-                      ? '保存到文件夹'
-                      : '下载 ZIP'
-                }}
+                <span v-if="savingAction === 'folder'" class="spinner" />
+                {{ savingAction === 'folder' ? '保存中…' : '保存到文件夹' }}
               </button>
             </div>
           </div>
@@ -1874,6 +2024,10 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 14px;
+}
+
+.results-modal .result-grid + .notice {
+  margin-top: 12px;
 }
 
 .result-card {

@@ -8,7 +8,7 @@ export function stripPdfExt(fileName: string): string {
 }
 
 export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
-  return PDFDocument.load(bytes)
+  return PDFDocument.load(bytes, { updateMetadata: false })
 }
 
 /** 用给定的 0-based 页索引生成一个新 PDF，保留矢量与文字 */
@@ -18,7 +18,8 @@ async function buildPdf(src: PDFDocument, indices: number[], name: string): Prom
     const pages = await out.copyPages(src, indices)
     for (const page of pages) out.addPage(page)
   }
-  const data = await out.save()
+  // 拆分文件优先保存速度：不再压缩对象流/重算表单外观，输出文件仍完整可用
+  const data = await out.save({ useObjectStreams: false, updateFieldAppearances: false })
   return { name, data, pages: indices.map((i) => i + 1) }
 }
 

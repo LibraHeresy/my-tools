@@ -29,7 +29,7 @@ export async function openPreview(bytes: Uint8Array): Promise<PdfPreview> {
   const doc = await loadingTask.promise
   return {
     numPages: doc.numPages,
-    async renderPage(pageNumber: number, targetWidth = 170): Promise<string> {
+    async renderPage(pageNumber: number, targetWidth = 520): Promise<string> {
       const page = await doc.getPage(pageNumber)
       try {
         const base = page.getViewport({ scale: 1 })
@@ -47,7 +47,7 @@ export async function openPreview(bytes: Uint8Array): Promise<PdfPreview> {
           viewport,
           transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined
         }).promise
-        return canvas.toDataURL('image/jpeg', 0.85)
+        return canvas.toDataURL('image/jpeg', 0.92)
       } finally {
         page.cleanup()
       }

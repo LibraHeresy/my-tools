@@ -148,44 +148,64 @@ async function addFiles(files: ImportFile[]): Promise<void> {
   errorMessage.value = ''
   message.value = ''
   clearResults()
-  const failures: string[] = []
-  let added = 0
+  const outcomes: Array<{ image?: StitchImage; failure?: string }> = new Array(files.length)
+  const existingCount = images.value.length
+  const workerCount = Math.min(4, files.length)
+  let cursor = 0
 
-  for (const file of files) {
-    const mime = detectImageMime(file.bytes)
-    if (!mime) {
-      failures.push(
-        `${file.name || '图片'}：不是受支持的图片格式，或文件被安全软件加密/拦截`
-      )
-      continue
-    }
-    let url = ''
-    try {
-      url = URL.createObjectURL(new Blob([toArrayBuffer(file.bytes)], { type: mime }))
-      const element = new Image()
-      element.decoding = 'async'
-      element.src = url
-      await element.decode()
-      if (!element.naturalWidth || !element.naturalHeight) throw new Error('图片尺寸无效')
-      const id = nextId('image')
-      imageElements.set(id, element)
-      images.value.push({
-        id,
-        name: file.name || `图片 ${images.value.length + 1}`,
-        mime,
-        width: element.naturalWidth,
-        height: element.naturalHeight,
-        size: file.bytes.byteLength,
-        url
-      })
-      added += 1
-    } catch {
-      if (url) URL.revokeObjectURL(url)
-      failures.push(`${file.name || '图片'}：无法读取图片`)
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const index = cursor
+      cursor += 1
+      if (index >= files.length) return
+      const file = files[index]
+      const mime = detectImageMime(file.bytes)
+      if (!mime) {
+        outcomes[index] = {
+          failure: `${file.name || '图片'}：不是受支持的图片格式，或文件被安全软件加密/拦截`
+        }
+        continue
+      }
+      let url = ''
+      try {
+        url = URL.createObjectURL(new Blob([toArrayBuffer(file.bytes)], { type: mime }))
+        const element = new Image()
+        element.decoding = 'async'
+        element.src = url
+        await element.decode()
+        if (!element.naturalWidth || !element.naturalHeight) throw new Error('图片尺寸无效')
+        const id = nextId('image')
+        imageElements.set(id, element)
+        outcomes[index] = {
+          image: {
+            id,
+            name: file.name || `图片 ${existingCount + index + 1}`,
+            mime,
+            width: element.naturalWidth,
+            height: element.naturalHeight,
+            size: file.bytes.byteLength,
+            url
+          }
+        }
+      } catch {
+        if (url) URL.revokeObjectURL(url)
+        outcomes[index] = { failure: `${file.name || '图片'}：无法读取图片` }
+      }
     }
   }
 
-  if (added > 0) message.value = `已添加 ${added} 张图片`
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+  const addedImages: StitchImage[] = []
+  const failures: string[] = []
+  for (const outcome of outcomes) {
+    if (outcome.image) addedImages.push(outcome.image)
+    if (outcome.failure) failures.push(outcome.failure)
+  }
+  if (addedImages.length > 0) {
+    images.value.push(...addedImages)
+    message.value = `已添加 ${addedImages.length} 张图片`
+  }
   if (failures.length > 0) {
     errorMessage.value = `部分图片导入失败：${failures.join('；')}`
   }
@@ -196,14 +216,13 @@ async function loadBrowserFiles(list: File[]): Promise<void> {
   importing.value = true
   errorMessage.value = ''
   try {
-    const files: ImportFile[] = []
-    for (const file of list) {
-      files.push({
+    const files = await Promise.all(
+      list.map(async (file): Promise<ImportFile> => ({
         name: file.name,
         mime: file.type,
         bytes: new Uint8Array(await file.arrayBuffer())
-      })
-    }
+      }))
+    )
     await addFiles(files)
   } catch (error) {
     errorMessage.value = `读取图片失败：${errorText(error)}`
@@ -309,6 +328,13 @@ async function stitchImages(): Promise<void> {
     const imageGroups = splitIntoGroups(images.value, countState.value.count)
     const prefix = `${formatDateTime(new Date())}_拼接`
 
+    // 先同步绘制所有分组画布，再并行编码 PNG，避免多个结果逐个等待
+    const pendingGroups: {
+      name: string
+      width: number
+      height: number
+      blob: Promise<Blob | null>
+    }[] = []
     for (let groupIndex = 0; groupIndex < imageGroups.length; groupIndex += 1) {
       const group = imageGroups[groupIndex]
       const layout = computeStitchLayout(group, direction.value)
@@ -329,19 +355,30 @@ async function stitchImages(): Promise<void> {
         context.drawImage(element, place.x, place.y, place.width, place.height)
       })
 
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/png')
-      )
-      if (!blob) throw new Error('生成 PNG 失败，图片尺寸可能过大')
+      pendingGroups.push({
+        name: `${prefix}_${groupIndex + 1}.png`,
+        width: layout.width,
+        height: layout.height,
+        blob: new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      })
+      // 多组大图时让出一帧，保证进度提示和界面能及时刷新
+      if (groupIndex < imageGroups.length - 1) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+      }
+    }
 
-      const name = `${prefix}_${groupIndex + 1}.png`
+    const blobs = await Promise.all(pendingGroups.map((group) => group.blob))
+    for (let groupIndex = 0; groupIndex < pendingGroups.length; groupIndex += 1) {
+      const blob = blobs[groupIndex]
+      if (!blob) throw new Error('生成 PNG 失败，图片尺寸可能过大')
+      const group = pendingGroups[groupIndex]
       pendingResults.push({
         id: nextId('result'),
-        name,
+        name: group.name,
         blob,
         url: URL.createObjectURL(blob),
-        width: layout.width,
-        height: layout.height
+        width: group.width,
+        height: group.height
       })
     }
 
@@ -362,27 +399,27 @@ async function saveOne(result: StitchResult): Promise<void> {
   if (saving.value) return
   saving.value = true
   errorMessage.value = ''
-  message.value = ''
   try {
     const api = window.api
-    const data = new Uint8Array(await result.blob.arrayBuffer())
     if (api?.saveFile) {
+      const data = new Uint8Array(await result.blob.arrayBuffer())
       const saved = await api.saveFile(result.name, data)
       if (saved.canceled) return
       message.value = saved.path ? `已保存到 ${saved.path}` : '已保存图片'
       return
     }
     if (api?.saveFilesToDir) {
+      const data = new Uint8Array(await result.blob.arrayBuffer())
       const saved = await api.saveFilesToDir([{ name: result.name, data }])
       if (saved.canceled) return
-      message.value = saved.dir
-        ? `已保存 1 个文件到 ${saved.dir}`
-        : '已保存图片'
+      message.value = saved.dir ? `已保存 1 个文件到 ${saved.dir}` : '已保存图片'
       return
     }
+    // 浏览器下载直接复用 Blob，避免无意义的 ArrayBuffer 拷贝与保存中状态闪烁
     downloadBlob(result.blob, result.name)
     message.value = `已开始下载 ${result.name}`
   } catch (error) {
+    message.value = ''
     errorMessage.value = `保存失败：${errorText(error)}`
   } finally {
     saving.value = false
@@ -393,20 +430,20 @@ async function saveAllResults(): Promise<void> {
   if (saving.value || results.value.length === 0) return
   saving.value = true
   errorMessage.value = ''
-  message.value = ''
   try {
     const api = window.api
     const items = results.value.slice()
     if (items.length === 1) {
       const result = items[0]
-      const data = new Uint8Array(await result.blob.arrayBuffer())
       if (api?.saveFile) {
+        const data = new Uint8Array(await result.blob.arrayBuffer())
         const saved = await api.saveFile(result.name, data)
         if (saved.canceled) return
         message.value = saved.path ? `已保存到 ${saved.path}` : '已保存图片'
         return
       }
       if (api?.saveFilesToDir) {
+        const data = new Uint8Array(await result.blob.arrayBuffer())
         const saved = await api.saveFilesToDir([{ name: result.name, data }])
         if (saved.canceled) return
         message.value = saved.dir ? `已保存 1 个文件到 ${saved.dir}` : '已保存图片'
@@ -418,13 +455,12 @@ async function saveAllResults(): Promise<void> {
     }
 
     if (api?.saveFilesToDir) {
-      const payload = []
-      for (const result of items) {
-        payload.push({
+      const payload = await Promise.all(
+        items.map(async (result) => ({
           name: result.name,
           data: new Uint8Array(await result.blob.arrayBuffer())
-        })
-      }
+        }))
+      )
       const saved = await api.saveFilesToDir(payload)
       if (saved.canceled) return
       message.value = saved.dir
@@ -435,11 +471,12 @@ async function saveAllResults(): Promise<void> {
 
     const zip = new JSZip()
     for (const result of items) zip.file(result.name, result.blob)
-    const zipBlob = await zip.generateAsync({ type: 'blob' })
+    const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' })
     const zipName = `${resultPrefix.value || `${formatDateTime(new Date())}_拼接`}结果.zip`
     downloadBlob(zipBlob, zipName)
     message.value = `已开始下载 ${zipName}（${items.length} 个文件）`
   } catch (error) {
+    message.value = ''
     errorMessage.value = `保存失败：${errorText(error)}`
   } finally {
     saving.value = false
@@ -578,7 +615,7 @@ onBeforeUnmount(() => {
       <div v-else class="image-list">
         <article v-for="(image, index) in images" :key="image.id" class="image-card">
           <div class="image-thumb">
-            <img :src="image.url" :alt="image.name" draggable="false" />
+            <img :src="image.url" :alt="image.name" loading="lazy" decoding="async" draggable="false" />
           </div>
           <div class="image-info">
             <span class="image-index">{{ index + 1 }}</span>
@@ -666,9 +703,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <p v-if="errorMessage" class="notice error">{{ errorMessage }}</p>
-      <p v-if="message" class="notice success">{{ message }}</p>
-
       <div v-if="results.length" class="result-grid">
         <article v-for="result in results" :key="result.id" class="result-card">
           <div
@@ -682,7 +716,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="openPreview(result)"
           >
             <div class="result-thumb">
-              <img :src="result.url" :alt="result.name" draggable="false" />
+              <img :src="result.url" :alt="result.name" loading="lazy" decoding="async" draggable="false" />
             </div>
             <div class="result-meta">
               <strong :title="result.name">{{ result.name }}</strong>
@@ -701,6 +735,10 @@ onBeforeUnmount(() => {
           </button>
         </article>
       </div>
+
+      <!-- 状态提示放在结果卡片下方，下载/保存时文字变化不会推挤卡片 -->
+      <p v-if="errorMessage" class="notice error">{{ errorMessage }}</p>
+      <p v-if="message" class="notice success">{{ message }}</p>
     </section>
 
     <Teleport to="body">
@@ -749,6 +787,7 @@ onBeforeUnmount(() => {
             <img
               :src="previewResult.url"
               :alt="previewResult.name"
+              decoding="async"
               draggable="false"
             />
           </div>
