@@ -117,7 +117,7 @@ let history: ComicSnapshot[] = []
 let historyIndex = 0
 
 const bubbleNodes = new Map<string, Konva.Group>()
-const imageNodes = new Map<string, Konva.Image>()
+const imageNodes = new Map<string, Konva.Group>()
 const imageElements = new Map<string, HTMLImageElement>()
 const imageUrls = new Map<string, string>()
 const templateImages = new Map<string, HTMLImageElement>()
@@ -276,7 +276,13 @@ function contentBounds(): ContentBounds | null {
     bounds.maxY = Math.max(bounds.maxY, maxY)
   }
   for (const image of images.value) {
-    include(image.x, image.y, image.x + image.width, image.y + image.height)
+    const borderBleed = 4
+    include(
+      image.x - borderBleed,
+      image.y - borderBleed,
+      image.x + image.width + borderBleed,
+      image.y + image.height + borderBleed
+    )
   }
   for (const bubble of bubbles.value) {
     const b = bubbleBounds(bubble, templateForBubble(bubble))
@@ -597,7 +603,7 @@ function attachBubbleEvents(node: Konva.Group, bubbleId: string): void {
   })
 }
 
-function attachImageEvents(node: Konva.Image, imageId: string): void {
+function attachImageEvents(node: Konva.Group, imageId: string): void {
   attachHover(node, 'move')
   node.on('mousedown touchstart', (e) => {
     e.cancelBubble = true

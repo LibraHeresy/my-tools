@@ -211,23 +211,101 @@ export function createBubbleNode(
   return group
 }
 
+function hashSeed(value: string): number {
+  let hash = 2166136261
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function borderNoise(seed: number, index: number): number {
+  let value = (seed + Math.imul(index + 1, 374761393)) >>> 0
+  value = Math.imul(value ^ (value >>> 13), 1274126177) >>> 0
+  value ^= value >>> 16
+  return (value >>> 0) / 4294967295
+}
+
+/** 生成漫画格四边的手绘抖动路径（世界坐标，路径点相对图片左上角）。 */
+function createImageBorderPoints(image: ComicImage): number[] {
+  const width = Math.max(1, image.width)
+  const height = Math.max(1, image.height)
+  const amplitude = Math.min(1.3, Math.max(0.6, Math.min(width, height) * 0.004))
+  const left = 0
+  const top = 0
+  const right = width
+  const bottom = height
+  const seed = hashSeed(image.id)
+  const points: number[] = []
+  let pointIndex = 0
+  const pushEdge = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    normalX: number,
+    normalY: number
+  ): void => {
+    const length = Math.hypot(x2 - x1, y2 - y1)
+    const segments = Math.max(2, Math.round(length / 42))
+    for (let step = 0; step <= segments; step += 1) {
+      const t = step / segments
+      const wobble = (borderNoise(seed, pointIndex) * 2 - 1) * amplitude
+      pointIndex += 1
+      points.push(
+        Math.round((x1 + (x2 - x1) * t + normalX * wobble) * 100) / 100,
+        Math.round((y1 + (y2 - y1) * t + normalY * wobble) * 100) / 100
+      )
+    }
+  }
+  pushEdge(left, top, right, top, 0, 1)
+  pushEdge(right, top, right, bottom, 1, 0)
+  pushEdge(right, bottom, left, bottom, 0, 1)
+  pushEdge(left, bottom, left, top, 1, 0)
+  return points
+}
+
+/**
+ * 创建漫画格节点（世界坐标）。图片四边附带确定性的手绘风黑边，
+ * 预览与导出使用同一份路径；interactive=false 用于离屏导出。
+ */
 export function createImageNode(
   image: ComicImage,
   element: HTMLImageElement,
   interactive = true
-): Konva.Image {
-  const node = new Konva.Image({
+): Konva.Group {
+  const group = new Konva.Group({
     x: image.x,
     y: image.y,
-    width: image.width,
-    height: image.height,
-    image: element,
     draggable: interactive,
-    listening: interactive,
     name: 'comic-image'
   })
-  node.setAttr('imageId', image.id)
-  return node
+  group.setAttr('imageId', image.id)
+  group.add(
+    new Konva.Image({
+      x: 0,
+      y: 0,
+      width: image.width,
+      height: image.height,
+      image: element,
+      listening: interactive,
+      name: 'comic-image-content'
+    })
+  )
+  group.add(
+    new Konva.Line({
+      points: createImageBorderPoints(image),
+      closed: true,
+      stroke: INK,
+      strokeWidth: 3,
+      lineCap: 'round',
+      lineJoin: 'round',
+      listening: false,
+      name: 'image-border'
+    })
+  )
+  return group
 }
 
 export interface ExportRenderOptions {
