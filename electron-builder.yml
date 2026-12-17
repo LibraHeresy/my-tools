@@ -9,16 +9,5 @@ files:
 asar: true
 win:
   target:
-    - target: nsis
+    - target: dir
       arch: [x64]
-    - target: portable
-      arch: [x64]
-  artifactName: ${productName}-${version}-${arch}.${ext}
-nsis:
-  oneClick: false
-  perMachine: false
-  allowToChangeInstallationDirectory: true
-  createDesktopShortcut: always
-  shortcutName: My Tools
-portable:
-  artifactName: ${productName}-${version}-portable.${ext}

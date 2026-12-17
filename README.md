@@ -76,19 +76,20 @@ npm run build       # 类型检查 + electron-vite 构建到 out/
 npm run dist:win
 ```
 
-产物位于 `release/<version>/`，包含：
+产物位于 `release/<version>/`，仅输出单个便携版 exe：
 
-- NSIS 安装包：`My Tools-<version>-x64.exe`
-- 免安装版：`My Tools-<version>-portable.exe`
+- 便携版：`My Tools-<version>-portable.exe`
 
-首次打包时 `electron-builder` 会下载 NSIS 等工具，已通过 `.npmrc` 配置 npmmirror 镜像。
+便携版使用自建 NSIS 启动器：首次启动会显示启动画面，并把运行文件解压到 `%LOCALAPPDATA%\My Tools\app\<version>`；之后再次打开同一个 exe 会直接复用缓存，不再重复解压，启动更快。更新版本后会自动使用新版本目录，旧版本缓存可手动删除。
+
+打包脚本会优先使用本机 NSIS 或 electron-builder 缓存中的 `makensis.exe`；找不到时会下载 NSIS 工具到 `node_modules/.cache/`。`electron-builder` 的依赖下载已通过 `.npmrc` 配置 npmmirror 镜像。
 
 ## 自动构建与发布（GitHub Actions）
 
 推送到 `main` 后会自动执行两个工作流：
 
 - **GitHub Pages**：`.github/workflows/deploy-pages.yml` 执行 `npm run build:web`，将 `dist/` 发布为网页版。工作流会尝试自动启用 Pages；如果仓库策略不允许，请在 `Settings → Pages → Build and deployment → Source` 中选择 **GitHub Actions** 后再运行。
-- **Windows exe**：`.github/workflows/build-windows.yml` 执行 `npm run dist:win`，构建 NSIS 安装包和免安装版 exe，下载入口有两个：
+- **Windows exe**：`.github/workflows/build-windows.yml` 执行 `npm run dist:win`，仅构建便携版 exe，下载入口有两个：
   - GitHub Actions 运行记录里的 `my-tools-windows-<run number>` Artifact
   - GitHub Release `v<package.json 中的 version>` 的 Assets（推 `v*` 标签时会发布到对应标签下，例如 `v0.1.0`）
 
@@ -102,6 +103,11 @@ npm run dist:win
 electron.vite.config.ts   # Electron 开发/构建配置
 vite.web.config.ts        # 纯网页开发/构建配置
 electron-builder.yml
+build/
+├─ splash.bmp                # 便携版首次启动画面
+└─ portable-launcher.nsi     # 只解压一次的自解压启动器
+scripts/
+└─ build-portable.mjs        # 目录产物 -> 自定义单文件便携 exe
 src/
 ├─ main/index.ts              # 主进程、窗口与 IPC（选择图片 / 保存文件 / 选择目录）
 ├─ preload/index.ts           # 通过 contextBridge 暴露 window.api

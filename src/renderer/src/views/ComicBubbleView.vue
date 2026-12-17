@@ -2170,7 +2170,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 14px;
   overflow: hidden;
-  animation: fade-up 320ms var(--ease-out);
+  animation: comic-fade-in 200ms var(--ease-out);
+}
+
+@keyframes comic-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .comic-head {

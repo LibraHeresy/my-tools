@@ -16,7 +16,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "build": "npm run typecheck && electron-vite build",
     "preview": "electron-vite preview",
-    "dist:win": "npm run build && electron-builder --win"
+    "dist:win": "npm run build && electron-builder --win dir && node scripts/build-portable.mjs"
   },
   "dependencies": {
     "jszip": "^3.10.2",

@@ -1,4 +1,4 @@
-name: Build Windows exe
+name: Build Windows portable exe
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build installer and portable exe
+      - name: Build portable exe
         run: npm run dist:win
 
       - name: Upload exe artifacts
@@ -59,7 +59,7 @@ jobs:
           body: |
             自动构建自 ${{ github.sha }}。
 
-            包含 NSIS 安装包与免安装版 exe。
+            仅提供单个便携版 exe，无需安装即可运行。首次启动会显示启动画面并解压到本地缓存，之后启动会复用缓存。
           files: release/**/*.exe
           fail_on_unmatched_files: true
           overwrite_files: true
